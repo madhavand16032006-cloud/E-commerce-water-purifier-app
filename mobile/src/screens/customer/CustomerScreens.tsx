@@ -1,5 +1,4 @@
 export {
-  OnboardingScreen,
   CustomerHomeScreen,
   type MobileProduct,
 } from './OnboardingAndStore';

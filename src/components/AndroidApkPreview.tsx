@@ -48,7 +48,6 @@ import { ASSET_IMAGES } from '../data/seedProducts';
 import type { Product } from '../types';
 
 type PreviewScreen =
-  | 'onboarding'
   | 'store'
   | 'cart'
   | 'service'
@@ -193,7 +192,7 @@ export const AndroidApkPreview: React.FC<{ onClose: () => void }> = ({ onClose }
   const isEmailVerified = Boolean(firebaseUser?.emailVerified) && authTick >= 0;
   const catalog = useMemo(() => products.filter((p) => p.isPublished), [products]);
 
-  const [screen, setScreen] = useState<PreviewScreen>('onboarding');
+  const [screen, setScreen] = useState<PreviewScreen>('store');
   const [dark, setDark] = useState(false);
   const [search, setSearch] = useState('');
   const [selectedCat, setSelectedCat] = useState('all');
@@ -384,7 +383,6 @@ export const AndroidApkPreview: React.FC<{ onClose: () => void }> = ({ onClose }
       };
 
   const navButtons: Array<{ id: PreviewScreen; label: string }> = [
-    { id: 'onboarding', label: 'Onboarding' },
     { id: 'store', label: 'Store' },
     { id: 'cart', label: 'Cart' },
     { id: 'service', label: 'Service' },
@@ -394,7 +392,7 @@ export const AndroidApkPreview: React.FC<{ onClose: () => void }> = ({ onClose }
     { id: 'admin', label: 'Admin Console' },
   ];
 
-  const isTabScreen = screen !== 'onboarding' && screen !== 'dealer' && screen !== 'admin';
+  const isTabScreen = screen !== 'dealer' && screen !== 'admin';
 
   return (
     <div className="fixed inset-0 z-50 bg-[#0A1628] text-white flex flex-col lg:flex-row overflow-y-auto">
@@ -479,11 +477,7 @@ export const AndroidApkPreview: React.FC<{ onClose: () => void }> = ({ onClose }
             {/* Android Status Bar */}
             <div
               className={`h-7 px-5 flex items-center justify-between text-[11px] font-semibold shrink-0 z-20 ${
-                screen === 'onboarding'
-                  ? 'bg-[#071529] text-white'
-                  : dark
-                  ? 'bg-[#111E31] text-slate-100'
-                  : 'bg-white text-slate-900'
+                dark ? 'bg-[#111E31] text-slate-100' : 'bg-white text-slate-900'
               }`}
             >
               <span className="tabular-nums">9:41</span>
@@ -493,67 +487,7 @@ export const AndroidApkPreview: React.FC<{ onClose: () => void }> = ({ onClose }
 
             {/* Active Screen Canvas */}
             <div className={`flex-1 flex flex-col overflow-hidden relative ${c.canvas}`}>
-              {/* 1. ONBOARDING */}
-              {screen === 'onboarding' && (
-                <div className="flex-1 bg-[#071529] flex flex-col">
-                  <div className="relative h-[52%] w-full overflow-hidden">
-                    <img
-                      src={ASSET_IMAGES.heroKitchen}
-                      alt="AquaPure Kitchen"
-                      className="w-full h-full object-cover"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-b from-[#071529]/55 via-transparent to-[#071529]" />
-                    <div className="absolute top-4 left-5 flex items-center gap-2">
-                      <div className="w-8 h-8 rounded-lg bg-[#0066E6] flex items-center justify-center">
-                        <Droplets className="w-4 h-4 text-white" />
-                      </div>
-                      <span className="text-white text-lg font-extrabold tracking-tight">AquaPure</span>
-                    </div>
-                  </div>
-                  <div className="flex-1 px-6 pb-7 flex flex-col justify-between">
-                    <div className="space-y-3">
-                      <h2 className="text-white text-[26px] font-extrabold leading-[1.16] tracking-tight">
-                        Pure water systems, delivered &amp; serviced at your door
-                      </h2>
-                      <p className="text-[#B6C7DC] text-[13px] leading-relaxed">
-                        RO, UV-C, dispensers, and OEM cartridges with live technician booking and Razorpay checkout.
-                      </p>
-                      <div className="grid grid-cols-3 py-3 border-y border-white/10 text-center">
-                        {[
-                          { v: '52+', l: 'Models' },
-                          { v: '3 Yr', l: 'Warranty' },
-                          { v: '24 hr', l: 'Service' },
-                        ].map((s) => (
-                          <div key={s.l}>
-                            <p className="text-white text-base font-extrabold tabular-nums">{s.v}</p>
-                            <p className="text-[#93B4DC] text-[11px]">{s.l}</p>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                    <div className="space-y-2.5">
-                      <button
-                        type="button"
-                        onClick={() => setScreen('store')}
-                        className="w-full h-12 rounded-2xl bg-[#0066E6] hover:bg-sky-500 text-white text-sm font-bold flex items-center justify-center gap-2 transition-colors"
-                      >
-                        Explore Store
-                        <ArrowRight className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setScreen('dealer')}
-                        className="w-full h-11 rounded-2xl bg-white/8 border border-sky-300/30 text-[#E2EEFF] text-xs font-semibold flex items-center justify-center gap-2 hover:bg-white/12 transition-colors"
-                      >
-                        <Briefcase className="w-4 h-4 text-[#A5CCFA]" />
-                        Dealer Wholesale Login
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* 2. STOREFRONT */}
+              {/* 1. STOREFRONT */}
               {screen === 'store' && (
                 <>
                   <div className={`px-3.5 pt-2.5 pb-2.5 border-b ${c.header} space-y-2.5 shrink-0`}>
@@ -2083,8 +2017,8 @@ export const AndroidApkPreview: React.FC<{ onClose: () => void }> = ({ onClose }
             )}
 
             {/* Android Gesture Bar */}
-            <div className={`h-4 flex items-center justify-center shrink-0 ${screen === 'onboarding' ? 'bg-[#071529]' : c.tab}`}>
-              <div className={`w-28 h-1 rounded-full ${screen === 'onboarding' || dark ? 'bg-white/25' : 'bg-slate-300'}`} />
+            <div className={`h-4 flex items-center justify-center shrink-0 ${c.tab}`}>
+              <div className={`w-28 h-1 rounded-full ${dark ? 'bg-white/25' : 'bg-slate-300'}`} />
             </div>
           </div>
         </div>

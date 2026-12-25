@@ -16,7 +16,6 @@ import {
   CustomerCartScreen,
   CustomerHomeScreen,
   CustomerOrdersScreen,
-  OnboardingScreen,
   ServiceMapScreen,
 } from '../screens/customer/CustomerScreens';
 import { AdminConsoleScreen } from '../screens/admin/AdminScreens';
@@ -28,28 +27,10 @@ const Tab = createBottomTabNavigator();
 export const RootNavigator: React.FC = () => {
   const { customerCart, colors } = useMobileApp();
   const insets = useSafeAreaInsets();
-  const [onboarded, setOnboarded] = useState(false);
   const [dealerMode, setDealerMode] = useState(false);
   const [adminMode, setAdminMode] = useState(false);
 
   const cartCount = customerCart.reduce((acc, item) => acc + item.quantity, 0);
-
-  if (!onboarded) {
-    return (
-      <OnboardingScreen
-        onContinueCustomer={() => {
-          setDealerMode(false);
-          setAdminMode(false);
-          setOnboarded(true);
-        }}
-        onContinueDealer={() => {
-          setAdminMode(false);
-          setDealerMode(true);
-          setOnboarded(true);
-        }}
-      />
-    );
-  }
 
   if (adminMode) {
     return <AdminConsoleScreen onBackToCustomer={() => setAdminMode(false)} />;
