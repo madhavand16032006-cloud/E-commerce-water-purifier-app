@@ -3,11 +3,25 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import { defineConfig } from 'vite';
+
+const configDir = path.dirname(fileURLToPath(import.meta.url));
+
+function resolveBasePath(): string {
+  if (process.env.VERCEL || !process.env.GITHUB_ACTIONS) {
+    return '/';
+  }
+  const repoName = process.env.GITHUB_REPOSITORY?.split('/')[1];
+  if (!repoName || repoName.toLowerCase().endsWith('.github.io')) {
+    return '/';
+  }
+  return `/${repoName}/`;
+}
 
 export default defineConfig(() => {
   return {
-    base: process.env.GITHUB_ACTIONS ? '/waterpurifier/' : '/',
+    base: resolveBasePath(),
 
     plugins: [
       react(),
@@ -18,8 +32,8 @@ export default defineConfig(() => {
         closeBundle(error?: Error): void {
           if (error) return;
 
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(configDir, 'dist');
+          const srcAssets = path.resolve(configDir, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
 
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
@@ -34,7 +48,7 @@ export default defineConfig(() => {
 
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(configDir, '.'),
       },
     },
 

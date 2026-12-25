@@ -19,6 +19,7 @@ import {
   auth,
   db,
   handleFirestoreError,
+  isTransientOfflineError,
 } from '../firebase';
 import {
   SEED_BANNERS,
@@ -71,20 +72,31 @@ export async function ensureUserProfile(
 
   const run = (async (): Promise<UserProfile> => {
     const userRef = doc(db, 'users', uid);
+    const effectiveRole: UserRole =
+      email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
+        ? 'admin'
+        : requestedRole === 'dealer'
+        ? 'dealer'
+        : 'customer';
+    const cleanName = (displayName || email.split('@')[0] || 'AquaPure User').trim().slice(0, 120);
+
     try {
-      const snap = await getDoc(userRef);
+      let snap;
+      try {
+        snap = await getDoc(userRef);
+      } catch (readErr) {
+        if (isTransientOfflineError(readErr)) {
+          await new Promise((resolve) => setTimeout(resolve, 1200));
+          snap = await getDoc(userRef);
+        } else {
+          throw readErr;
+        }
+      }
+
       if (snap.exists()) {
         return snap.data() as UserProfile;
       }
 
-      const effectiveRole: UserRole =
-        email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
-          ? 'admin'
-          : requestedRole === 'dealer'
-          ? 'dealer'
-          : 'customer';
-
-      const cleanName = (displayName || email.split('@')[0] || 'AquaPure User').trim().slice(0, 120);
       const profilePayload = {
         uid,
         email: email.trim().slice(0, 200),
@@ -111,6 +123,20 @@ export async function ensureUserProfile(
       const createdSnap = await getDoc(userRef);
       return createdSnap.data() as UserProfile;
     } catch (err) {
+      if (isTransientOfflineError(err)) {
+        const nowIso = new Date().toISOString();
+        console.warn(`Firestore temporarily offline while loading users/${uid}; using local fallback until reconnect.`);
+        return {
+          uid,
+          email: email.trim().slice(0, 200),
+          displayName: cleanName || 'AquaPure User',
+          phone: '',
+          role: effectiveRole,
+          addresses: [],
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+      }
       handleFirestoreError(err, OperationType.WRITE, `users/${uid}`);
     }
   })();

@@ -373,7 +373,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       setAuthReady(true);
     });
-    return () => unsub();
+
+    const handleOnline = () => {
+      if (auth.currentUser) {
+        bootstrapVerifiedUser(auth.currentUser).catch(() => undefined);
+      }
+    };
+    window.addEventListener('online', handleOnline);
+
+    return () => {
+      unsub();
+      window.removeEventListener('online', handleOnline);
+    };
   }, [bootstrapVerifiedUser]);
 
   // User-scoped Firestore listeners (only attached when authenticated!)
