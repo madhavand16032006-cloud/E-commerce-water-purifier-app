@@ -28,7 +28,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
 
       - name: Setup Java 17
         uses: actions/setup-java@v4
@@ -46,7 +46,7 @@ jobs:
 
       - name: Install mobile dependencies
         working-directory: mobile
-        run: npm install --legacy-peer-deps
+        run: npm ci --legacy-peer-deps
 
       - name: Generate Android native project
         working-directory: mobile
@@ -88,7 +88,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
 
       - name: Setup Expo & EAS CLI
         uses: expo/expo-github-action@v8
@@ -98,7 +98,7 @@ jobs:
 
       - name: Install mobile dependencies
         working-directory: mobile
-        run: npm install --legacy-peer-deps
+        run: npm ci --legacy-peer-deps
 
       - name: Start Expo EAS Preview APK Build
         working-directory: mobile
