@@ -25,8 +25,7 @@
     },
     "plugins": [
       "expo-notifications",
-      "expo-location",
-      "expo-web-browser"
+      "expo-location"
     ],
     "extra": {
       "eas": {
