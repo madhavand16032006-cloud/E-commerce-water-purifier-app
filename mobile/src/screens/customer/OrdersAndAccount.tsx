@@ -53,7 +53,7 @@ import {
   formatMobileAuthError,
   markMobileNotificationRead,
 } from '../../services/firebase';
-import { signInWithGoogleMobile } from '../../services/googleAuth';
+import { signInWithGoogleMobile, signOutGoogleMobile } from '../../services/googleAuth';
 import { scheduleLocalTestNotification } from '../../services/notifications';
 import { AuthOrDivider, GoogleSignInButton } from '../../components/GoogleSignInButton';
 import {
@@ -542,7 +542,10 @@ export const CustomerAccountScreen: React.FC<{
               variant="dangerSoft"
               compact
               icon={<LogOut color={colors.danger} size={16} />}
-              onPress={() => signOut(auth)}
+              onPress={() => {
+                signOutGoogleMobile().catch(() => undefined);
+                signOut(auth);
+              }}
             />
           </SurfaceCard>
         ) : (

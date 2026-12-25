@@ -1,40 +1,45 @@
 import * as AuthSession from 'expo-auth-session';
 import * as Crypto from 'expo-crypto';
 import * as WebBrowser from 'expo-web-browser';
+import {
+  GoogleSignin,
+  isErrorWithCode,
+  isSuccessResponse,
+  statusCodes,
+} from '@react-native-google-signin/google-signin';
 import { GoogleAuthProvider, signInWithCredential } from 'firebase/auth';
-import { API_BASE_URL, auth, ensureMobileUserProfile } from './firebase';
+import firebaseConfig from '../../firebase-applet-config.json';
+import { auth, ensureMobileUserProfile } from './firebase';
 
 WebBrowser.maybeCompleteAuthSession();
 
 const GOOGLE_AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
-const BRIDGE_REDIRECT_URI = 'aquapure://oauth2redirect';
 
-function parseUrlParams(rawUrl: string): Record<string, string> {
-  const params: Record<string, string> = {};
-  const hashIndex = rawUrl.indexOf('#');
-  const queryIndex = rawUrl.indexOf('?');
+let nativeGoogleConfigured = false;
 
-  const segments: string[] = [];
-  if (queryIndex !== -1) {
-    const end = hashIndex !== -1 && hashIndex > queryIndex ? hashIndex : rawUrl.length;
-    segments.push(rawUrl.slice(queryIndex + 1, end));
-  }
-  if (hashIndex !== -1) {
-    segments.push(rawUrl.slice(hashIndex + 1));
-  }
+function getWebClientId(): string {
+  return (
+    process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID?.trim() ||
+    (firebaseConfig as { oAuthClientId?: string }).oAuthClientId?.trim() ||
+    ''
+  );
+}
 
-  for (const segment of segments) {
-    for (const pair of segment.split('&')) {
-      if (!pair) continue;
-      const eq = pair.indexOf('=');
-      if (eq === -1) continue;
-      const k = decodeURIComponent(pair.slice(0, eq).replace(/\+/g, ' '));
-      const v = decodeURIComponent(pair.slice(eq + 1).replace(/\+/g, ' '));
-      params[k] = v;
-    }
+function ensureNativeGoogleConfigured(): string {
+  const webClientId = getWebClientId();
+  if (!webClientId) {
+    throw new Error('Google Web Client ID is missing in firebase-applet-config.json.');
   }
-  return params;
+  if (!nativeGoogleConfigured) {
+    GoogleSignin.configure({
+      webClientId,
+      scopes: ['openid', 'email', 'profile'],
+      offlineAccess: false,
+    });
+    nativeGoogleConfigured = true;
+  }
+  return webClientId;
 }
 
 async function generateHexToken(byteCount = 16): Promise<string> {
@@ -50,7 +55,7 @@ export function getGoogleRedirectUri(): string {
     const reversedId = androidClientId.replace('.apps.googleusercontent.com', '');
     return `com.googleusercontent.apps.${reversedId}:/oauth2redirect/google`;
   }
-  return BRIDGE_REDIRECT_URI;
+  return 'aquapure://oauth2redirect';
 }
 
 export interface GoogleSignInResult {
@@ -74,21 +79,31 @@ async function exchangeIdTokenAndSignIn(
   };
 }
 
+export async function signOutGoogleMobile(): Promise<void> {
+  try {
+    if (nativeGoogleConfigured) {
+      await GoogleSignin.signOut();
+    }
+  } catch {
+    // Ignore when user signed in with email/password or Google session already cleared
+  }
+}
+
 /**
- * Real Google Sign-In for Android APK (Expo SDK 52):
- * 1) If EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID is set, uses native Google OAuth 2.0
- *    Authorization Code + PKCE (S256) exchange via Chrome Custom Tabs.
- * 2) Otherwise, uses the hosted Firebase Auth bridge on API_BASE_URL/?mobileAuth=google
- *    (which uses the already-authorized Firebase Web OAuth client and returns id_token
- *    back to aquapure://oauth2redirect with CSRF state validation).
+ * Real Google Sign-In for Android APK (never opens the Vercel Admin Panel):
+ * 1) Primary: Native Android Google Account Picker via @react-native-google-signin/google-signin
+ *    using the Firebase Web Client ID -> exchanges idToken directly with Firebase Auth.
+ * 2) Optional: If EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID is explicitly provided at build time,
+ *    uses direct Google OAuth 2.0 Authorization Code + PKCE against accounts.google.com.
  */
 export async function signInWithGoogleMobile(
   preferredRole: 'customer' | 'dealer' = 'customer'
 ): Promise<GoogleSignInResult> {
   const androidClientId = process.env.EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID?.trim();
-  const state = await generateHexToken(16);
 
+  // Optional direct OAuth 2.0 Authorization Code + PKCE to accounts.google.com (no Vercel redirect)
   if (androidClientId && androidClientId.endsWith('.apps.googleusercontent.com')) {
+    const state = await generateHexToken(16);
     const redirectUri = getGoogleRedirectUri();
     const request = new AuthSession.AuthRequest({
       clientId: androidClientId,
@@ -102,12 +117,10 @@ export async function signInWithGoogleMobile(
 
     await request.makeAuthUrlAsync({
       authorizationEndpoint: GOOGLE_AUTH_ENDPOINT,
-      tokenEndpoint: GOOGLE_TOKEN_ENDPOINT,
     });
 
     const result = await request.promptAsync({
       authorizationEndpoint: GOOGLE_AUTH_ENDPOINT,
-      tokenEndpoint: GOOGLE_TOKEN_ENDPOINT,
     });
 
     if (result.type === 'cancel' || result.type === 'dismiss') {
@@ -148,34 +161,48 @@ export async function signInWithGoogleMobile(
     return exchangeIdTokenAndSignIn(tokenData.id_token, preferredRole);
   }
 
-  // Hosted Firebase Web OAuth bridge (uses already-authorized Firebase Web Client ID)
-  const bridgeUrl = `${API_BASE_URL.replace(/\/+$/, '')}/?mobileAuth=google&state=${encodeURIComponent(
-    state
-  )}&role=${encodeURIComponent(preferredRole)}`;
+  // Primary: Native Android Google Sign-In bottom sheet (no browser, no Vercel URL)
+  try {
+    ensureNativeGoogleConfigured();
+    await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: true });
 
-  const result = await WebBrowser.openAuthSessionAsync(bridgeUrl, BRIDGE_REDIRECT_URI);
+    const response = await GoogleSignin.signIn();
 
-  if (result.type === 'cancel' || result.type === 'dismiss') {
-    return { cancelled: true };
+    if (!isSuccessResponse(response)) {
+      return { cancelled: true };
+    }
+
+    const idToken = response.data?.idToken;
+    if (!idToken) {
+      throw new Error(
+        'Google did not return an ID token. Check that your Web Client ID and Android SHA-1 fingerprint are configured in Firebase Console.'
+      );
+    }
+
+    return await exchangeIdTokenAndSignIn(idToken, preferredRole);
+  } catch (err) {
+    if (isErrorWithCode(err)) {
+      if (err.code === statusCodes.SIGN_IN_CANCELLED) {
+        return { cancelled: true };
+      }
+      if (err.code === statusCodes.IN_PROGRESS) {
+        throw new Error('Google Sign-In is already open. Please finish or cancel it first.');
+      }
+      if (err.code === statusCodes.PLAY_SERVICES_NOT_AVAILABLE) {
+        throw new Error('Google Play Services is unavailable or outdated on this device.');
+      }
+      if (String(err.code) === '10' || String(err.message || '').includes('DEVELOPER_ERROR')) {
+        throw new Error(
+          'Google Sign-In setup incomplete (DEVELOPER_ERROR): add Android package "com.aquapure.commerce" and this APK\'s SHA-1 fingerprint (shown in GitHub Release notes) in Firebase Console -> Project Settings.'
+        );
+      }
+    }
+    const raw = err instanceof Error ? err.message : String(err || 'Google Sign-In failed.');
+    if (raw.includes('DEVELOPER_ERROR') || raw.includes('ApiException: 10')) {
+      throw new Error(
+        'Google Sign-In setup incomplete (SHA-1 not registered): add Android package "com.aquapure.commerce" and this APK\'s SHA-1 fingerprint (shown in GitHub Release notes) in Firebase Console -> Project Settings.'
+      );
+    }
+    throw new Error(raw);
   }
-
-  if (result.type !== 'success' || !result.url) {
-    throw new Error('Google sign-in did not return to the app. Please try again.');
-  }
-
-  const params = parseUrlParams(result.url);
-
-  if (params.error) {
-    throw new Error(params.error_description || params.error);
-  }
-
-  if (!params.state || params.state !== state) {
-    throw new Error('Security state mismatch during Google sign-in. Please retry.');
-  }
-
-  if (!params.id_token) {
-    throw new Error('Google Sign-In did not return a valid ID token.');
-  }
-
-  return exchangeIdTokenAndSignIn(params.id_token, preferredRole);
 }

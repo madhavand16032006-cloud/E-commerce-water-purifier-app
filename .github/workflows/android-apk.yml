@@ -46,7 +46,7 @@ jobs:
 
       - name: Install mobile dependencies
         working-directory: mobile
-        run: npm ci --legacy-peer-deps
+        run: if [ -f package-lock.json ]; then npm ci --legacy-peer-deps; else npm install --legacy-peer-deps; fi
 
       - name: Generate Android native project
         working-directory: mobile
@@ -56,8 +56,13 @@ jobs:
         working-directory: mobile/android
         run: ./gradlew assembleRelease --no-daemon
 
-      - name: Rename APK output
-        run: cp mobile/android/app/build/outputs/apk/release/app-release.apk AquaPure-Commerce.apk
+      - name: Rename APK output & print SHA-1 fingerprint
+        id: apk_info
+        run: |
+          cp mobile/android/app/build/outputs/apk/release/app-release.apk AquaPure-Commerce.apk
+          SHA1=$(keytool -printcert -jarfile AquaPure-Commerce.apk | awk '/SHA1:/{print $2; exit}')
+          echo "APK SHA-1 fingerprint: ${SHA1}"
+          echo "sha1=${SHA1}" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -74,6 +79,9 @@ jobs:
           body: |
             Automated Android APK build triggered by push to `main` (`${{ github.sha }}`).
             Download `AquaPure-Commerce.apk` below to install on Android.
+
+            **Google Sign-In Setup (one-time in Firebase Console -> Project Settings -> Android App `com.aquapure.commerce`):**
+            - SHA-1 Fingerprint: `${{ steps.apk_info.outputs.sha1 }}`
           files: AquaPure-Commerce.apk
           make_latest: true
 
@@ -98,7 +106,7 @@ jobs:
 
       - name: Install mobile dependencies
         working-directory: mobile
-        run: npm ci --legacy-peer-deps
+        run: if [ -f package-lock.json ]; then npm ci --legacy-peer-deps; else npm install --legacy-peer-deps; fi
 
       - name: Start Expo EAS Preview APK Build
         working-directory: mobile
