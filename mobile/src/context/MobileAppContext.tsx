@@ -59,11 +59,12 @@ interface MobileAppContextValue {
   toggleDarkMode: () => void;
   colors: ThemeColors;
   firebaseUser: User | null;
+  isEmailVerified: boolean;
   userProfile: MobileUserProfile | null;
   dealerProfile: MobileDealerProfile | null;
   isAdmin: boolean;
   authLoading: boolean;
-  refreshAuthUser: () => Promise<void>;
+  refreshAuthUser: () => Promise<boolean>;
   products: MobileProduct[];
   categories: MobileCategory[];
   banners: MobileBanner[];
@@ -92,6 +93,7 @@ const MobileAppContext = createContext<MobileAppContextValue | undefined>(undefi
 export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [darkMode, setDarkMode] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [isEmailVerified, setIsEmailVerified] = useState(false);
   const [, setAuthTick] = useState(0);
   const [userProfile, setUserProfile] = useState<MobileUserProfile | null>(null);
   const [dealerProfile, setDealerProfile] = useState<MobileDealerProfile | null>(null);
@@ -204,34 +206,10 @@ export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, []);
 
   useEffect(() => {
-    let unsubDealer: (() => void) | undefined;
-    let unsubWishlist: (() => void) | undefined;
-    let unsubPersonalNotif: (() => void) | undefined;
-    let unsubBroadcastNotif: (() => void) | undefined;
-
-    const cleanupUserListeners = () => {
-      if (unsubDealer) {
-        unsubDealer();
-        unsubDealer = undefined;
-      }
-      if (unsubWishlist) {
-        unsubWishlist();
-        unsubWishlist = undefined;
-      }
-      if (unsubPersonalNotif) {
-        unsubPersonalNotif();
-        unsubPersonalNotif = undefined;
-      }
-      if (unsubBroadcastNotif) {
-        unsubBroadcastNotif();
-        unsubBroadcastNotif = undefined;
-      }
-    };
-
     const unsubAuth = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
+      setIsEmailVerified(Boolean(user?.emailVerified));
       setAuthTick((t) => t + 1);
-      cleanupUserListeners();
 
       if (!user) {
         setUserProfile(null);
@@ -246,48 +224,13 @@ export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       try {
         const profile = await ensureMobileUserProfile(user);
         setUserProfile(profile);
-        registerForPushNotificationsAsync(user.uid)
-          .then((t) => {
-            if (t) setPushToken(t);
-          })
-          .catch(() => undefined);
-
-        unsubDealer = onSnapshot(
-          doc(db, 'dealers', user.uid),
-          (snap) => {
-            setDealerProfile(snap.exists() ? (snap.data() as MobileDealerProfile) : null);
-          },
-          () => setDealerProfile(null)
-        );
-
-        unsubWishlist = onSnapshot(
-          doc(db, 'wishlists', user.uid),
-          (snap) => {
-            if (snap.exists()) {
-              const data = snap.data() as { productIds?: string[] };
-              setWishlistIds(Array.isArray(data.productIds) ? data.productIds : []);
-            } else {
-              setWishlistIds([]);
-            }
-          },
-          () => setWishlistIds([])
-        );
-
-        unsubPersonalNotif = onSnapshot(
-          query(collection(db, 'notifications'), where('userId', '==', user.uid)),
-          (snap) => {
-            setPersonalNotifications(snap.docs.map((d) => d.data() as MobileNotification));
-          },
-          () => setPersonalNotifications([])
-        );
-
-        unsubBroadcastNotif = onSnapshot(
-          query(collection(db, 'notifications'), where('userId', '==', 'all')),
-          (snap) => {
-            setBroadcastNotifications(snap.docs.map((d) => d.data() as MobileNotification));
-          },
-          () => setBroadcastNotifications([])
-        );
+        if (user.emailVerified) {
+          registerForPushNotificationsAsync(user.uid)
+            .then((t) => {
+              if (t) setPushToken(t);
+            })
+            .catch(() => undefined);
+        }
       } catch {
         setUserProfile(null);
       } finally {
@@ -297,9 +240,58 @@ export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ chi
 
     return () => {
       unsubAuth();
-      cleanupUserListeners();
     };
   }, []);
+
+  // Re-attach user-scoped Firestore listeners whenever user changes OR transitions to emailVerified = true
+  useEffect(() => {
+    const uid = firebaseUser?.uid;
+    if (!uid) return;
+
+    const unsubDealer = onSnapshot(
+      doc(db, 'dealers', uid),
+      (snap) => {
+        setDealerProfile(snap.exists() ? (snap.data() as MobileDealerProfile) : null);
+      },
+      () => setDealerProfile(null)
+    );
+
+    const unsubWishlist = onSnapshot(
+      doc(db, 'wishlists', uid),
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data() as { productIds?: string[] };
+          setWishlistIds(Array.isArray(data.productIds) ? data.productIds : []);
+        } else {
+          setWishlistIds([]);
+        }
+      },
+      () => setWishlistIds([])
+    );
+
+    const unsubPersonalNotif = onSnapshot(
+      query(collection(db, 'notifications'), where('userId', '==', uid)),
+      (snap) => {
+        setPersonalNotifications(snap.docs.map((d) => d.data() as MobileNotification));
+      },
+      () => setPersonalNotifications([])
+    );
+
+    const unsubBroadcastNotif = onSnapshot(
+      query(collection(db, 'notifications'), where('userId', '==', 'all')),
+      (snap) => {
+        setBroadcastNotifications(snap.docs.map((d) => d.data() as MobileNotification));
+      },
+      () => setBroadcastNotifications([])
+    );
+
+    return () => {
+      unsubDealer();
+      unsubWishlist();
+      unsubPersonalNotif();
+      unsubBroadcastNotif();
+    };
+  }, [firebaseUser?.uid, isEmailVerified]);
 
   const notifications = useMemo(() => {
     const map = new Map<string, MobileNotification>();
@@ -326,17 +318,28 @@ export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     [firebaseUser, wishlistIds]
   );
 
-  const refreshAuthUser = useCallback(async () => {
+  const refreshAuthUser = useCallback(async (): Promise<boolean> => {
     const current = auth.currentUser;
-    if (!current) return;
+    if (!current) return false;
     await current.reload();
     await current.getIdToken(true);
-    setFirebaseUser(auth.currentUser);
+    const latest = auth.currentUser;
+    const verified = Boolean(latest?.emailVerified);
+    setFirebaseUser(latest);
+    setIsEmailVerified(verified);
     setAuthTick((t) => t + 1);
-    if (auth.currentUser) {
-      const profile = await ensureMobileUserProfile(auth.currentUser);
+    if (latest) {
+      const profile = await ensureMobileUserProfile(latest);
       setUserProfile(profile);
+      if (verified) {
+        registerForPushNotificationsAsync(latest.uid)
+          .then((t) => {
+            if (t) setPushToken(t);
+          })
+          .catch(() => undefined);
+      }
     }
+    return verified;
   }, []);
 
   const toggleDarkMode = useCallback(() => {
@@ -425,12 +428,12 @@ export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, [firebaseUser?.uid]);
 
   const isAdmin = useMemo(() => {
-    if (!firebaseUser || !firebaseUser.emailVerified) return false;
+    if (!firebaseUser || !isEmailVerified) return false;
     return (
       firebaseUser.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase() ||
       userProfile?.role === 'admin'
     );
-  }, [firebaseUser, userProfile?.role]);
+  }, [firebaseUser, isEmailVerified, userProfile?.role]);
 
   const colors = darkMode ? DARK_COLORS : LIGHT_COLORS;
 
@@ -441,6 +444,7 @@ export const MobileAppProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         toggleDarkMode,
         colors,
         firebaseUser,
+        isEmailVerified,
         userProfile,
         dealerProfile,
         isAdmin,

@@ -53,7 +53,9 @@ import {
   formatMobileAuthError,
   markMobileNotificationRead,
 } from '../../services/firebase';
+import { signInWithGoogleMobile } from '../../services/googleAuth';
 import { scheduleLocalTestNotification } from '../../services/notifications';
+import { AuthOrDivider, GoogleSignInButton } from '../../components/GoogleSignInButton';
 import {
   RADIUS,
   SPACING,
@@ -270,6 +272,7 @@ export const CustomerAccountScreen: React.FC<{
 }> = ({ onSwitchToDealer, onSwitchToAdmin }) => {
   const {
     firebaseUser,
+    isEmailVerified,
     isAdmin,
     notifications,
     wishlistIds,
@@ -293,6 +296,29 @@ export const CustomerAccountScreen: React.FC<{
   const [showPassword, setShowPassword] = useState(false);
   const [referralInput, setReferralInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const [verifyBusy, setVerifyBusy] = useState<'resend' | 'refresh' | null>(null);
+  const [resendCooldown, setResendCooldown] = useState(0);
+
+  React.useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const t = setTimeout(() => setResendCooldown((s) => Math.max(0, s - 1)), 1000);
+    return () => clearTimeout(t);
+  }, [resendCooldown]);
+
+  const handleGoogleAuth = async () => {
+    setGoogleBusy(true);
+    try {
+      const res = await signInWithGoogleMobile('customer');
+      if (!res.cancelled) {
+        await refreshAuthUser().catch(() => undefined);
+      }
+    } catch (err) {
+      Alert.alert('Google Sign-In Failed', formatMobileAuthError(err));
+    } finally {
+      setGoogleBusy(false);
+    }
+  };
 
   const initials = (firebaseUser?.displayName || firebaseUser?.email || 'AP')
     .split(/[\s@._-]+/)
@@ -302,30 +328,84 @@ export const CustomerAccountScreen: React.FC<{
     .join('');
 
   const handleAuth = async () => {
-    if (!email.trim() || password.length < 6) {
+    if (!email.trim() || !email.includes('@') || password.length < 6) {
       Alert.alert('Invalid Input', 'Enter a valid email and a password of at least 6 characters.');
       return;
     }
     setBusy(true);
     try {
+      const cleanEmail = email.trim();
       if (authMode === 'login') {
-        await signInWithEmailAndPassword(auth, email.trim(), password);
+        const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+        setPassword('');
+        if (!cred.user.emailVerified) {
+          Alert.alert(
+            'Verification Pending',
+            'Your email is not verified yet. Open the link in your inbox or spam folder, or tap Resend Link on your Account card.'
+          );
+        }
       } else {
-        const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+        const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
         if (name.trim()) {
           await updateProfile(cred.user, { displayName: name.trim() });
         }
-        await sendEmailVerification(cred.user);
+        let sent = true;
+        try {
+          await sendEmailVerification(cred.user);
+          setResendCooldown(30);
+        } catch {
+          sent = false;
+        }
         await ensureMobileUserProfile(cred.user, 'customer', name.trim());
+        setPassword('');
+        setName('');
         Alert.alert(
-          'Account Created',
-          'A verification email was sent. Click the link in your inbox, then tap Refresh Status below.'
+          sent ? 'Verify Your Email' : 'Account Created',
+          sent
+            ? `A verification link was sent to ${cleanEmail}. Check your Inbox and Spam/Junk folder, click the link, then tap Refresh Status.`
+            : 'Your account was created, but the verification email could not be sent right now. Tap Resend Link in a moment.'
         );
       }
     } catch (err) {
       Alert.alert('Authentication Error', formatMobileAuthError(err));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (!firebaseUser) return;
+    setVerifyBusy('resend');
+    try {
+      await sendEmailVerification(firebaseUser);
+      setResendCooldown(30);
+      Alert.alert(
+        'Verification Email Sent',
+        `A new verification link was sent to ${firebaseUser.email}. Check your Inbox and Spam/Junk folder.`
+      );
+    } catch (err) {
+      Alert.alert('Resend Failed', formatMobileAuthError(err));
+    } finally {
+      setVerifyBusy(null);
+    }
+  };
+
+  const handleRefreshVerification = async () => {
+    setVerifyBusy('refresh');
+    try {
+      const verified = await refreshAuthUser();
+      if (verified) {
+        Alert.alert('Email Verified', 'Your account is now verified. Checkout, wishlist sync, and service bookings are unlocked.');
+      } else {
+        Alert.alert(
+          'Not Verified Yet',
+          'We checked your account and the email is still unverified. Click the link in your inbox or spam folder first, then tap Refresh Status again.'
+        );
+      }
+    } catch (err) {
+      Alert.alert('Check Failed', formatMobileAuthError(err));
+    } finally {
+      setVerifyBusy(null);
     }
   };
 
@@ -371,17 +451,17 @@ export const CustomerAccountScreen: React.FC<{
                 </Text>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 }}>
                   <ShieldCheck
-                    color={firebaseUser.emailVerified ? colors.success : colors.warning}
+                    color={isEmailVerified ? colors.success : colors.warning}
                     size={14}
                   />
                   <Text
                     style={{
                       fontSize: 12,
                       fontWeight: '600',
-                      color: firebaseUser.emailVerified ? colors.success : colors.warning,
+                      color: isEmailVerified ? colors.success : colors.warning,
                     }}
                   >
-                    {firebaseUser.emailVerified ? 'Verified Account' : 'Verification Pending'}
+                    {isEmailVerified ? 'Verified Account' : 'Verification Pending'}
                   </Text>
                 </View>
               </View>
@@ -420,27 +500,39 @@ export const CustomerAccountScreen: React.FC<{
               ))}
             </View>
 
-            {!firebaseUser.emailVerified ? (
-              <View style={{ flexDirection: 'row', gap: 8 }}>
-                <AppButton
-                  colors={colors}
-                  label="Resend Link"
-                  variant="secondary"
-                  compact
-                  onPress={() =>
-                    sendEmailVerification(firebaseUser)
-                      .then(() => Alert.alert('Sent', 'Verification email resent.'))
-                      .catch((e) => Alert.alert('Error', e.message))
-                  }
-                  style={{ flex: 1 }}
-                />
-                <AppButton
-                  colors={colors}
-                  label="Refresh Status"
-                  compact
-                  onPress={() => refreshAuthUser()}
-                  style={{ flex: 1 }}
-                />
+            {!isEmailVerified ? (
+              <View
+                style={{
+                  backgroundColor: colors.warningSoft,
+                  borderRadius: RADIUS.md,
+                  padding: 12,
+                  gap: 10,
+                }}
+              >
+                <Text style={{ fontSize: 12.5, lineHeight: 17, fontWeight: '600', color: colors.warning }}>
+                  Open the verification link sent to {firebaseUser.email} (check Spam/Junk too), then tap Refresh Status.
+                </Text>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  <AppButton
+                    colors={colors}
+                    label={resendCooldown > 0 ? `Resend (${resendCooldown}s)` : 'Resend Link'}
+                    variant="secondary"
+                    compact
+                    loading={verifyBusy === 'resend'}
+                    disabled={verifyBusy !== null || resendCooldown > 0}
+                    onPress={handleResendVerification}
+                    style={{ flex: 1 }}
+                  />
+                  <AppButton
+                    colors={colors}
+                    label="Refresh Status"
+                    compact
+                    loading={verifyBusy === 'refresh'}
+                    disabled={verifyBusy !== null}
+                    onPress={handleRefreshVerification}
+                    style={{ flex: 1 }}
+                  />
+                </View>
               </View>
             ) : null}
 
@@ -464,6 +556,16 @@ export const CustomerAccountScreen: React.FC<{
               value={authMode}
               onChange={setAuthMode}
             />
+
+            <GoogleSignInButton
+              colors={colors}
+              label={authMode === 'login' ? 'Continue with Google' : 'Sign up with Google'}
+              loading={googleBusy}
+              disabled={busy}
+              onPress={handleGoogleAuth}
+            />
+
+            <AuthOrDivider colors={colors} />
 
             {authMode === 'signup' ? (
               <InputField

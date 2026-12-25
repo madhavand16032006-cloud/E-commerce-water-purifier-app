@@ -55,7 +55,9 @@ import {
   submitDealerApplication,
   submitMobileOrder,
 } from '../../services/firebase';
+import { signInWithGoogleMobile } from '../../services/googleAuth';
 import { createMobileRazorpayOrder } from '../../services/razorpay';
+import { AuthOrDivider, GoogleSignInButton } from '../../components/GoogleSignInButton';
 import {
   RADIUS,
   SPACING,
@@ -70,6 +72,7 @@ export const DealerWholesaleScreen: React.FC<{ onBackToCustomer: () => void }> =
 }) => {
   const {
     firebaseUser,
+    isEmailVerified,
     dealerProfile,
     refreshAuthUser,
     products,
@@ -93,6 +96,15 @@ export const DealerWholesaleScreen: React.FC<{ onBackToCustomer: () => void }> =
   const [showPassword, setShowPassword] = useState(false);
   const [contactName, setContactName] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const [verifyBusy, setVerifyBusy] = useState<'resend' | 'refresh' | null>(null);
+  const [resendCooldown, setResendCooldown] = useState(0);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const t = setTimeout(() => setResendCooldown((s) => Math.max(0, s - 1)), 1000);
+    return () => clearTimeout(t);
+  }, [resendCooldown]);
 
   // Dealer KYC Onboarding state
   const [businessName, setBusinessName] = useState('');
@@ -145,20 +157,41 @@ export const DealerWholesaleScreen: React.FC<{ onBackToCustomer: () => void }> =
   }, [firebaseUser]);
 
   const handleDealerAuth = async () => {
-    if (!email.trim() || password.length < 6) {
-      Alert.alert('Invalid Credentials', 'Enter dealer email and password (min 6 characters).');
+    if (!email.trim() || !email.includes('@') || password.length < 6) {
+      Alert.alert('Invalid Credentials', 'Enter a valid dealer email and password (min 6 characters).');
       return;
     }
     setAuthBusy(true);
     try {
+      const cleanEmail = email.trim();
       if (authMode === 'login') {
-        await signInWithEmailAndPassword(auth, email.trim(), password);
+        const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
+        setPassword('');
+        if (!cred.user.emailVerified) {
+          Alert.alert(
+            'Verification Pending',
+            'Your dealer email is not verified yet. Open the link in your inbox or tap Resend Link on the next screen.'
+          );
+        }
       } else {
-        const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+        const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
         if (contactName.trim()) await updateProfile(cred.user, { displayName: contactName.trim() });
-        await sendEmailVerification(cred.user);
+        let sent = true;
+        try {
+          await sendEmailVerification(cred.user);
+          setResendCooldown(30);
+        } catch {
+          sent = false;
+        }
         await ensureMobileUserProfile(cred.user, 'dealer', contactName.trim());
-        Alert.alert('Dealer Account Created', 'Verify your email inbox, then submit your GST dealership profile.');
+        setPassword('');
+        setContactName('');
+        Alert.alert(
+          sent ? 'Verify Dealer Email' : 'Dealer Account Created',
+          sent
+            ? `A verification link was sent to ${cleanEmail}. Check your Inbox and Spam/Junk folder, click the link, then tap Refresh Status.`
+            : 'Your dealer account was created, but the verification email could not be sent right now. Tap Resend Link in a moment.'
+        );
       }
     } catch (err) {
       Alert.alert('Dealer Auth Failed', formatMobileAuthError(err));
@@ -167,7 +200,61 @@ export const DealerWholesaleScreen: React.FC<{ onBackToCustomer: () => void }> =
     }
   };
 
+  const handleDealerResendVerification = async () => {
+    if (!firebaseUser) return;
+    setVerifyBusy('resend');
+    try {
+      await sendEmailVerification(firebaseUser);
+      setResendCooldown(30);
+      Alert.alert(
+        'Verification Email Sent',
+        `A new verification link was sent to ${firebaseUser.email}. Check your Inbox and Spam/Junk folder.`
+      );
+    } catch (err) {
+      Alert.alert('Resend Failed', formatMobileAuthError(err));
+    } finally {
+      setVerifyBusy(null);
+    }
+  };
+
+  const handleDealerRefreshVerification = async () => {
+    setVerifyBusy('refresh');
+    try {
+      const verified = await refreshAuthUser();
+      if (verified) {
+        Alert.alert('Email Verified', 'Your dealer email is verified. You can now submit your GST application.');
+      } else {
+        Alert.alert(
+          'Not Verified Yet',
+          'Your email is still unverified. Click the link in your inbox or spam folder first, then tap Refresh Status again.'
+        );
+      }
+    } catch (err) {
+      Alert.alert('Check Failed', formatMobileAuthError(err));
+    } finally {
+      setVerifyBusy(null);
+    }
+  };
+
+  const handleDealerGoogleAuth = async () => {
+    setGoogleBusy(true);
+    try {
+      const res = await signInWithGoogleMobile('dealer');
+      if (!res.cancelled) {
+        await refreshAuthUser().catch(() => undefined);
+      }
+    } catch (err) {
+      Alert.alert('Google Sign-In Failed', formatMobileAuthError(err));
+    } finally {
+      setGoogleBusy(false);
+    }
+  };
+
   const handleApplyDealer = async () => {
+    if (!isEmailVerified) {
+      Alert.alert('Email Verification Required', 'Please verify your email using the banner above before submitting your dealer KYC.');
+      return;
+    }
     if (!businessName.trim() || !gstNumber.trim() || !contactPerson.trim() || !phone.trim() || !businessAddress.trim()) {
       Alert.alert('Missing Fields', 'Please complete Business Name, GSTIN, Contact Person, Phone, and Address.');
       return;
@@ -352,6 +439,16 @@ export const DealerWholesaleScreen: React.FC<{ onBackToCustomer: () => void }> =
               onChange={setAuthMode}
             />
 
+            <GoogleSignInButton
+              colors={colors}
+              label={authMode === 'login' ? 'Continue with Google' : 'Register with Google'}
+              loading={googleBusy}
+              disabled={authBusy}
+              onPress={handleDealerGoogleAuth}
+            />
+
+            <AuthOrDivider colors={colors} />
+
             {authMode === 'signup' ? (
               <InputField
                 colors={colors}
@@ -432,7 +529,7 @@ export const DealerWholesaleScreen: React.FC<{ onBackToCustomer: () => void }> =
           style={{ flex: 1, backgroundColor: colors.canvas }}
           contentContainerStyle={{ padding: SPACING.md, gap: 14, paddingBottom: 32 }}
         >
-          {!firebaseUser.emailVerified ? (
+          {!isEmailVerified ? (
             <View
               style={{
                 backgroundColor: colors.warningSoft,
@@ -442,16 +539,29 @@ export const DealerWholesaleScreen: React.FC<{ onBackToCustomer: () => void }> =
               }}
             >
               <Text style={{ color: colors.warning, fontWeight: '600', fontSize: 13, lineHeight: 18 }}>
-                Verify your email ({firebaseUser.email}) before submitting dealer KYC.
+                Verify your email ({firebaseUser.email}) before submitting dealer KYC. Check Inbox &amp; Spam/Junk for the link.
               </Text>
-              <AppButton
-                colors={colors}
-                label="Refresh Email Status"
-                variant="secondary"
-                compact
-                onPress={() => refreshAuthUser()}
-                style={{ alignSelf: 'flex-start' }}
-              />
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                <AppButton
+                  colors={colors}
+                  label={resendCooldown > 0 ? `Resend (${resendCooldown}s)` : 'Resend Link'}
+                  variant="secondary"
+                  compact
+                  loading={verifyBusy === 'resend'}
+                  disabled={verifyBusy !== null || resendCooldown > 0}
+                  onPress={handleDealerResendVerification}
+                  style={{ flex: 1 }}
+                />
+                <AppButton
+                  colors={colors}
+                  label="Refresh Status"
+                  compact
+                  loading={verifyBusy === 'refresh'}
+                  disabled={verifyBusy !== null}
+                  onPress={handleDealerRefreshVerification}
+                  style={{ flex: 1 }}
+                />
+              </View>
             </View>
           ) : null}
 

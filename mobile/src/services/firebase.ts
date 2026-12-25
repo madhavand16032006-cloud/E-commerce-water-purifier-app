@@ -564,7 +564,16 @@ export function formatMobileAuthError(err: unknown): string {
     return "This email already has an account (possibly via Google Sign-In). Switch to 'Sign In' and tap 'Forgot Password / Set Password for Google Email' to set a password.";
   }
   if (raw.includes('auth/too-many-requests')) {
-    return "Too many login attempts. Wait a moment or tap 'Forgot Password / Set Password for Google Email'.";
+    return "Too many requests. Please wait a minute before trying again, or tap 'Forgot Password / Set Password for Google Email'.";
+  }
+  if (raw.includes('auth/invalid-email')) {
+    return 'Please enter a valid email address.';
+  }
+  if (raw.includes('auth/weak-password')) {
+    return 'Password must be at least 6 characters long.';
+  }
+  if (raw.includes('auth/operation-not-allowed')) {
+    return 'Email/Password sign-in is disabled in Firebase Console. Enable it under Authentication -> Sign-in method.';
   }
   return raw;
 }

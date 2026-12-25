@@ -58,6 +58,7 @@ export type WorkspacePortal = 'customer' | 'dealer' | 'admin';
 interface AppContextValue {
   authReady: boolean;
   firebaseUser: User | null;
+  authTick: number;
   userProfile: UserProfile | null;
   dealerAccount: DealerAccount | null;
   isAdmin: boolean;
@@ -169,6 +170,7 @@ function toTimestampMs(val: unknown): number {
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [authReady, setAuthReady] = useState(false);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
+  const [authTick, setAuthTick] = useState(0);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [dealerAccount, setDealerAccount] = useState<DealerAccount | null>(null);
   const [portal, setPortalState] = useState<WorkspacePortal>('admin');
@@ -228,7 +230,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return true;
     }
     return userProfile?.role === 'admin' && firebaseUser.emailVerified;
-  }, [firebaseUser, userProfile]);
+  }, [firebaseUser, userProfile, authTick]);
 
   const isApprovedDealer = useMemo(() => {
     return Boolean(dealerAccount && dealerAccount.status === 'approved');
@@ -347,6 +349,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
+      setAuthTick((t) => t + 1);
       if (user) {
         try {
           await bootstrapVerifiedUser(user);
@@ -761,9 +764,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const signInEmail = useCallback(
     async (email: string, pass: string) => {
       const cred = await signInWithEmailAndPassword(auth, email.trim(), pass);
+      setAuthTick((t) => t + 1);
       if (!cred.user.emailVerified) {
-        await sendEmailVerification(cred.user);
-        showToast('Verification email sent. Please verify your email before placing orders.', 'info');
+        showToast(
+          'Email not verified yet. Open the link in your inbox or click Resend Link on your Account card.',
+          'info'
+        );
       } else {
         await bootstrapVerifiedUser(cred.user);
         showToast(`Welcome back, ${cred.user.displayName || cred.user.email}`, 'success');
@@ -799,7 +805,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         writeJsonStorage(`${PENDING_DEALER_PREFIX}${cred.user.uid}`, input.dealerDetails);
       }
 
-      await sendEmailVerification(cred.user);
+      let verificationSent = true;
+      try {
+        await sendEmailVerification(cred.user);
+      } catch (verifyErr) {
+        verificationSent = false;
+        console.warn('Initial verification email failed:', verifyErr);
+      }
 
       // Email/password registrations start unverified; queue profile creation until verified to satisfy Firestore rules
       if (cred.user.emailVerified) {
@@ -818,19 +830,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       }
 
+      setAuthTick((t) => t + 1);
       setAuthModalOpen(false);
       showToast(
-        input.role === 'dealer'
-          ? 'Dealer account created. Click the verification link sent to your email to submit your GST application.'
-          : 'Account created. Please check your inbox and verify your email to enable checkout & orders.',
-        'success'
+        verificationSent
+          ? input.role === 'dealer'
+            ? 'Dealer account created. Click the verification link sent to your email (check spam too) to submit your GST application.'
+            : 'Account created! Open the verification link sent to your email (check spam too), then refresh status.'
+          : 'Account created, but the verification email could not be sent right now. Tap Resend Link in a moment.',
+        verificationSent ? 'success' : 'info'
       );
     },
     [bootstrapVerifiedUser, showToast]
   );
 
   const resendVerificationEmail = useCallback(async () => {
-    if (!auth.currentUser) return;
+    if (!auth.currentUser) throw new Error('Please sign in first.');
     await sendEmailVerification(auth.currentUser);
     showToast(`Verification link re-sent to ${auth.currentUser.email}`, 'success');
   }, [showToast]);
@@ -841,12 +856,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await auth.currentUser.getIdToken(true);
     const updatedUser = auth.currentUser;
     setFirebaseUser(updatedUser);
+    setAuthTick((t) => t + 1);
     if (updatedUser.emailVerified) {
       await bootstrapVerifiedUser(updatedUser);
       showToast('Email verified! Full checkout and account features unlocked.', 'success');
       return true;
     }
-    showToast('Email is not verified yet. Please click the link in your inbox.', 'info');
+    showToast('Email is not verified yet. Please click the link in your inbox or spam folder.', 'info');
     return false;
   }, [bootstrapVerifiedUser, showToast]);
 
@@ -879,6 +895,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const value: AppContextValue = {
     authReady,
     firebaseUser,
+    authTick,
     userProfile,
     dealerAccount,
     isAdmin,

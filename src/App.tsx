@@ -1,11 +1,32 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Droplets, LogOut, ShieldCheck } from 'lucide-react';
+import { AndroidApkPreview } from './components/AndroidApkPreview';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { MobileGoogleBridge } from './components/MobileGoogleBridge';
 import { AppProvider, useApp } from './context/AppContext';
 import { AdminDashboard } from './pages/admin/AdminDashboard';
 
 const AdminShell: React.FC = () => {
   const { firebaseUser, isAdmin, logout, toast } = useApp();
+  const [androidPreviewOpen, setAndroidPreviewOpen] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('preview') === 'android';
+  });
+
+  if (androidPreviewOpen) {
+    return (
+      <AndroidApkPreview
+        onClose={() => {
+          setAndroidPreviewOpen(false);
+          if (typeof window !== 'undefined') {
+            const url = new URL(window.location.href);
+            url.searchParams.delete('preview');
+            window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+          }
+        }}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
@@ -65,6 +86,18 @@ const AdminShell: React.FC = () => {
 };
 
 export default function App() {
+  const isMobileGoogleBridge =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('mobileAuth') === 'google';
+
+  if (isMobileGoogleBridge) {
+    return (
+      <ErrorBoundary>
+        <MobileGoogleBridge />
+      </ErrorBoundary>
+    );
+  }
+
   return (
     <ErrorBoundary>
       <AppProvider>

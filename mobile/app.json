@@ -3,6 +3,7 @@
     "name": "AquaPure Commerce",
     "slug": "waterpurifier",
     "owner": "omtecho",
+    "scheme": "aquapure",
     "version": "2.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
@@ -24,7 +25,8 @@
     },
     "plugins": [
       "expo-notifications",
-      "expo-location"
+      "expo-location",
+      "expo-web-browser"
     ],
     "extra": {
       "eas": {
