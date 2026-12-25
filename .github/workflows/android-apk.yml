@@ -46,7 +46,7 @@ jobs:
 
       - name: Install mobile dependencies
         working-directory: mobile
-        run: if [ -f package-lock.json ]; then npm ci --legacy-peer-deps; else npm install --legacy-peer-deps; fi
+        run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
 
       - name: Generate Android native project
         working-directory: mobile
@@ -106,7 +106,7 @@ jobs:
 
       - name: Install mobile dependencies
         working-directory: mobile
-        run: if [ -f package-lock.json ]; then npm ci --legacy-peer-deps; else npm install --legacy-peer-deps; fi
+        run: npm ci --legacy-peer-deps || npm install --legacy-peer-deps
 
       - name: Start Expo EAS Preview APK Build
         working-directory: mobile
