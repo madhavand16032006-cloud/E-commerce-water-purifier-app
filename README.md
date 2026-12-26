@@ -52,3 +52,8 @@ npm run build:preview   # Installable Android APK
 npm run build:prod      # Google Play AAB
 ```
 Before building `build:prod`, configure your Firebase `google-services.json` for FCM Android push notifications in `mobile/app.json`.
+
+### Native Google Sign-In setup
+- Enable the Google provider under Firebase Authentication → Sign-in method.
+- In Firebase Project Settings, register the SHA-1 and SHA-256 fingerprints for the Android signing certificate used by each APK distribution (including the EAS preview keystore), then download the refreshed `google-services.json` for package `com.aquapure.commerce`.
+- Keep `mobile/firebase-applet-config.json`'s `oAuthClientId` set to this Firebase project's **Web** OAuth client ID. The Android OAuth client ID is not a substitute; the mobile app uses the native account picker and does not read or use `EXPO_PUBLIC_GOOGLE_ANDROID_CLIENT_ID`.

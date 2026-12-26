@@ -118,34 +118,55 @@ export async function ensureMobileUserProfile(
     };
   }
 
+  let snap: Awaited<ReturnType<typeof getDoc>>;
   try {
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
-      return snap.data() as MobileUserProfile;
+    snap = await getDoc(ref);
+  } catch (err) {
+    const retry = await getDoc(ref).catch(() => null);
+    if (retry?.exists()) {
+      if (!displayNameOverride) return retry.data() as MobileUserProfile;
+      snap = retry;
+    } else {
+      handleFirestoreError(err, OperationType.GET, `users/${firebaseUser.uid}`);
     }
+  }
 
-    const payload = {
-      uid: firebaseUser.uid,
-      email: (firebaseUser.email || '').trim().slice(0, 200),
-      displayName: safeName || 'AquaPure User',
-      role: preferredRole,
-      addresses: [],
-      fcmTokens: [],
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
+  if (snap.exists()) {
+    const profile = snap.data() as MobileUserProfile;
+    if (displayNameOverride && profile.displayName !== safeName) {
+      try {
+        await updateDoc(ref, { displayName: safeName, updatedAt: serverTimestamp() });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `users/${firebaseUser.uid}`);
+      }
+      return { ...profile, displayName: safeName };
+    }
+    return profile;
+  }
+
+  const payload = {
+    uid: firebaseUser.uid,
+    email: (firebaseUser.email || '').trim().slice(0, 200),
+    displayName: safeName || 'AquaPure User',
+    role: preferredRole,
+    addresses: [],
+    fcmTokens: [],
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  try {
     await setDoc(ref, payload);
-    return {
-      uid: payload.uid,
-      email: payload.email,
-      displayName: payload.displayName,
-      role: preferredRole,
-    };
   } catch (err) {
     const retry = await getDoc(ref).catch(() => null);
     if (retry?.exists()) return retry.data() as MobileUserProfile;
-    handleFirestoreError(err, OperationType.WRITE, `users/${firebaseUser.uid}`);
+    handleFirestoreError(err, OperationType.CREATE, `users/${firebaseUser.uid}`);
   }
+  return {
+    uid: payload.uid,
+    email: payload.email,
+    displayName: payload.displayName,
+    role: preferredRole,
+  };
 }
 
 export interface SubmitOrderInput {
